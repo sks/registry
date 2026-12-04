@@ -1,0 +1,57 @@
+{
+  "id": "genie",
+  "name": "Genie",
+  "version": "0.1.11",
+  "description": "StackGen's agent harness: multi-model routing, MCP, skills, parallel sub-agents and human approval for risky tools",
+  "repository": "https://github.com/stackgenhq/homebrew-stackgen",
+  "website": "https://stackgen.com",
+  "authors": [
+    "StackGen, Inc."
+  ],
+  "license": "Apache-2.0 AND BUSL-1.1",
+  "license_url": "https://github.com/stackgenhq/homebrew-stackgen/blob/main/genie/LICENSE",
+  "distribution": {
+    "binary": {
+      "darwin-aarch64": {
+        "archive": "https://releases.stackgen.com/binaries/genie/v0.1.11/genie_0.1.11_darwin_arm64.tar.gz",
+        "sha256": "0c3854814cdcc3e884867e903208166a231ff5f35e0751ff5326a94984d864bb",
+        "cmd": "./genie",
+        "args": [
+          "acp"
+        ]
+      },
+      "darwin-x86_64": {
+        "archive": "https://releases.stackgen.com/binaries/genie/v0.1.11/genie_0.1.11_darwin_amd64.tar.gz",
+        "sha256": "275a80c062a37018d3103ce422f080dae0a3a2d3147bba58ae7cdaf44306f2fa",
+        "cmd": "./genie",
+        "args": [
+          "acp"
+        ]
+      },
+      "linux-aarch64": {
+        "archive": "https://releases.stackgen.com/binaries/genie/v0.1.11/genie_0.1.11_linux_arm64.tar.gz",
+        "sha256": "de012dffe1abf974d96b2112b7131dcc772153ee4a3a464aa40f6de8a111648a",
+        "cmd": "./genie",
+        "args": [
+          "acp"
+        ]
+      },
+      "linux-x86_64": {
+        "archive": "https://releases.stackgen.com/binaries/genie/v0.1.11/genie_0.1.11_linux_amd64.tar.gz",
+        "sha256": "2d0452034233acbcbc266a810f0c9880d461e1329932b419c39ad5a6fbaaccbc",
+        "cmd": "./genie",
+        "args": [
+          "acp"
+        ]
+      },
+      "windows-x86_64": {
+        "archive": "https://releases.stackgen.com/binaries/genie/v0.1.11/genie_0.1.11_windows_amd64.zip",
+        "sha256": "d56cac96fe3bc8da599594602b47414253f187f1a4eb8b5c547d7caf154444c9",
+        "cmd": "./genie.exe",
+        "args": [
+          "acp"
+        ]
+      }
+    }
+  }
+}

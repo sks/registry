@@ -70,6 +70,13 @@ CAPABILITY_COLUMNS = (
     ("sessionStop", "session/stop"),
 )
 
+# MCP server transports an agent advertises in `agentCapabilities.mcpCapabilities`.
+# stdio is required by the protocol, so it is never advertised and never listed.
+MCP_TRANSPORT_COLUMNS = (
+    ("http", "http"),
+    ("sse", "sse"),
+)
+
 
 @dataclass
 class ProbeOutcome:
@@ -177,6 +184,10 @@ def should_probe_agent(
     if previous_record.get("registryVersion") != agent.get("version"):
         return True
 
+    # Snapshots from before MCP transports were recorded have no value to reuse.
+    if "mcpCapabilities" not in previous_record:
+        return True
+
     return previous_record.get("distribution") != (dist_type or "none")
 
 
@@ -231,6 +242,14 @@ def normalize_auth_methods(raw_auth_methods: list[Any]) -> list[str]:
 def capability_present(capabilities: dict[str, Any], key: str) -> bool:
     """Capabilities are advertised by field presence with a non-null value."""
     return key in capabilities and capabilities[key] is not None
+
+
+def parse_mcp_capabilities(agent_capabilities: dict[str, Any]) -> dict[str, bool]:
+    """Read the MCP server transports advertised during `initialize`."""
+    raw = agent_capabilities.get("mcpCapabilities", {})
+    if not isinstance(raw, dict):
+        raw = {}
+    return {key: raw.get(key) is True for key, _ in MCP_TRANSPORT_COLUMNS}
 
 
 def build_initialize_params() -> dict[str, Any]:
@@ -563,6 +582,14 @@ def format_capabilities(capabilities: dict[str, bool]) -> str:
     return ", ".join(advertised) if advertised else "-"
 
 
+def format_mcp_transports(mcp_capabilities: dict[str, bool] | None) -> str:
+    """Summarize advertised MCP transports; `?` when the row predates this field."""
+    if mcp_capabilities is None:
+        return "?"
+    advertised = [label for key, label in MCP_TRANSPORT_COLUMNS if mcp_capabilities.get(key)]
+    return ", ".join(advertised) if advertised else "-"
+
+
 def render_aligned_table(headers: list[str], rows: list[list[str]]) -> list[str]:
     """Render a fixed-width table inside a markdown code block."""
     widths = [len(header) for header in headers]
@@ -591,6 +618,7 @@ def summarize_results(records: list[dict[str, Any]]) -> dict[str, Any]:
         "agentsReused": 0,
         "initializeSuccess": 0,
         "sessionNewAuthRequired": 0,
+        "mcpHttp": 0,
         "features": {},
     }
 
@@ -615,6 +643,9 @@ def summarize_results(records: list[dict[str, Any]]) -> dict[str, Any]:
         session_new_status = record["sessionNew"]["status"]
         if session_new_status == "auth_required":
             summary["sessionNewAuthRequired"] += 1
+
+        if (record.get("mcpCapabilities") or {}).get("http"):
+            summary["mcpHttp"] += 1
 
         for method in METHOD_PROBES:
             status = record["methodProbes"][method]["status"]
@@ -652,8 +683,14 @@ def render_markdown(
         f"- Reused unchanged versions: **{summary['agentsReused']}**",
         f"- `initialize` success: **{summary['initializeSuccess']}**",
         (f"- `session/new` returned `auth_required`: **{summary['sessionNewAuthRequired']}**"),
+        f"- Advertise HTTP MCP servers: **{summary['mcpHttp']}**",
         "",
     ]
+    mcp_legend = (
+        "`MCP` lists the MCP server transports advertised in "
+        "`agentCapabilities.mcpCapabilities`. stdio is required by the protocol and is not "
+        "listed; `-` means stdio only, and `?` means the row has not been re-probed yet."
+    )
 
     if table_mode == "capabilities":
         lines.extend(
@@ -663,6 +700,7 @@ def render_markdown(
                     "`initialize` response via `agentCapabilities` and "
                     "`sessionCapabilities`."
                 ),
+                mcp_legend,
                 "",
             ]
         )
@@ -681,6 +719,7 @@ def render_markdown(
                     "`initialize` response via `agentCapabilities` and "
                     "`sessionCapabilities`."
                 ),
+                mcp_legend,
                 "",
             ]
         )
@@ -693,6 +732,7 @@ def render_markdown(
 
         auth_cell = ", ".join(auth_types) if auth_types else "-"
         version_cell = record.get("registryVersion") or "-"
+        mcp_cell = format_mcp_transports(record.get("mcpCapabilities"))
 
         if table_mode == "capabilities":
             result_rows.append(
@@ -703,6 +743,7 @@ def render_markdown(
                     status_short(record["initialize"]["status"]),
                     auth_cell,
                     format_capabilities(caps),
+                    mcp_cell,
                 ]
             )
             continue
@@ -718,6 +759,7 @@ def render_markdown(
                 auth_cell,
                 status_short(record["sessionNew"]["status"]),
                 format_capabilities(caps),
+                mcp_cell,
                 feature_cell(caps["sessionList"], ProbeOutcome(**probes["session/list"])),
                 feature_cell(caps["sessionFork"], ProbeOutcome(**probes["session/fork"])),
                 feature_cell(caps["sessionResume"], ProbeOutcome(**probes["session/resume"])),
@@ -729,7 +771,7 @@ def render_markdown(
             ]
         )
 
-    table_headers = ["Agent", "Version", "Dist", "Init", "Auth", "Capabilities"]
+    table_headers = ["Agent", "Version", "Dist", "Init", "Auth", "Capabilities", "MCP"]
     if table_mode == "full":
         table_headers = [
             "Agent",
@@ -739,6 +781,7 @@ def render_markdown(
             "Auth",
             "session/new",
             "Capabilities",
+            "MCP",
             "session/list",
             "session/fork",
             "session/resume",
@@ -849,6 +892,7 @@ def probe_agent(
             "sessionStop": False,
             "setModel": False,
         },
+        "mcpCapabilities": {key: False for key, _ in MCP_TRANSPORT_COLUMNS},
         "sessionNew": asdict(ProbeOutcome(status="not_probed")),
         "methodProbes": {
             method: asdict(ProbeOutcome(status="not_probed")) for method in METHOD_PROBES
@@ -958,6 +1002,7 @@ def probe_agent(
                     "sessionStop": capability_present(session_caps, "stop"),
                     "setModel": False,
                 }
+                default_row["mcpCapabilities"] = parse_mcp_capabilities(agent_caps)
 
                 session_new_outcome, session_new_message = request_with_timeout(
                     proc,

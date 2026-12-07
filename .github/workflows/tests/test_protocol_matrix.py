@@ -15,7 +15,9 @@ from protocol_matrix import (
     ensure_binary_executable,
     feature_cell,
     format_capabilities,
+    format_mcp_transports,
     parse_agent_csv,
+    parse_mcp_capabilities,
     probe_params_for_method,
     render_markdown,
     request_with_timeout,
@@ -39,6 +41,7 @@ def make_record(
     stop_status: str = "method_not_found",
     set_model_status: str = "method_not_found",
     set_model_signal: bool = False,
+    mcp_capabilities: dict | None = None,
     reused_from_previous: bool = False,
     probed_at: str | None = "2026-03-06T12:00:00+00:00",
 ) -> dict:
@@ -60,6 +63,9 @@ def make_record(
             "sessionStop": False,
             "setModel": False,
         },
+        "mcpCapabilities": (
+            mcp_capabilities if mcp_capabilities is not None else {"http": True, "sse": False}
+        ),
         "methodProbes": {
             "session/list": {"status": list_status, "code": None, "message": None},
             "session/fork": {"status": fork_status, "code": None, "message": None},
@@ -155,9 +161,21 @@ def test_choose_distribution_returns_none_for_empty():
 
 def test_should_probe_agent_skips_unchanged_version_and_distribution():
     agent = {"id": "agent-1", "version": "1.2.3"}
-    previous_record = {"id": "agent-1", "registryVersion": "1.2.3", "distribution": "npx"}
+    previous_record = {
+        "id": "agent-1",
+        "registryVersion": "1.2.3",
+        "distribution": "npx",
+        "mcpCapabilities": {"http": True, "sse": False},
+    }
 
     assert not should_probe_agent(agent, previous_record, "npx")
+
+
+def test_should_probe_agent_reprobes_rows_without_mcp_capabilities():
+    agent = {"id": "agent-1", "version": "1.2.3"}
+    previous_record = {"id": "agent-1", "registryVersion": "1.2.3", "distribution": "npx"}
+
+    assert should_probe_agent(agent, previous_record, "npx")
 
 
 def test_should_probe_agent_reprobes_when_version_changes():
@@ -332,6 +350,32 @@ def test_format_capabilities_lists_advertised_initialize_capabilities():
     assert summary == "loadSession, session/list, session/resume"
 
 
+@pytest.mark.parametrize(
+    ("agent_capabilities", "expected"),
+    [
+        ({"mcpCapabilities": {"http": True, "sse": True}}, {"http": True, "sse": True}),
+        ({"mcpCapabilities": {"http": True}}, {"http": True, "sse": False}),
+        ({}, {"http": False, "sse": False}),
+        ({"mcpCapabilities": None}, {"http": False, "sse": False}),
+        ({"mcpCapabilities": {"http": "yes"}}, {"http": False, "sse": False}),
+    ],
+)
+def test_parse_mcp_capabilities_reads_only_boolean_true(agent_capabilities, expected):
+    assert parse_mcp_capabilities(agent_capabilities) == expected
+
+
+@pytest.mark.parametrize(
+    ("mcp_capabilities", "expected"),
+    [
+        ({"http": True, "sse": True}, "http, sse"),
+        ({"http": False, "sse": False}, "-"),
+        (None, "?"),
+    ],
+)
+def test_format_mcp_transports(mcp_capabilities, expected):
+    assert format_mcp_transports(mcp_capabilities) == expected
+
+
 def test_summarize_results_counts_statuses():
     records = [
         make_record(
@@ -364,6 +408,16 @@ def test_summarize_results_counts_reused_rows():
     assert summary["agentsReused"] == 1
 
 
+def test_summarize_results_counts_http_mcp_agents():
+    records = [
+        make_record(mcp_capabilities={"http": True, "sse": False}),
+        make_record(mcp_capabilities={"http": False, "sse": True}),
+        {**make_record(), "mcpCapabilities": None},
+    ]
+
+    assert summarize_results(records)["mcpHttp"] == 1
+
+
 def test_render_markdown_full_mode_contains_matrix_headers_and_signal_legend():
     records = [make_record(set_model_signal=True)]
     summary = summarize_results(records)
@@ -388,6 +442,9 @@ def test_render_markdown_full_mode_contains_matrix_headers_and_signal_legend():
     assert "npx" in md
     assert "loadSession, session/list" in md
     assert "Y/yes" in md
+    assert "MCP" in header_line.split()
+    assert "- Advertise HTTP MCP servers: **1**" in md
+    assert "`MCP` lists the MCP server transports advertised" in md
 
 
 def test_render_markdown_capabilities_mode_renders_capabilities_only_table():
@@ -414,3 +471,20 @@ def test_render_markdown_capabilities_mode_renders_capabilities_only_table():
     assert "1.2.3" in md
     assert "loadSession, session/list" in md
     assert "## Method Probe Summary" in md
+    assert "MCP" in header_line.split()
+    assert "`MCP` lists the MCP server transports advertised" in md
+
+
+def test_render_markdown_marks_rows_without_mcp_capabilities():
+    record = make_record()
+    del record["mcpCapabilities"]
+    md = render_markdown(
+        [record],
+        summarize_results([record]),
+        "2026-03-06",
+        "2026-03-06T12:00:00+00:00",
+        table_mode="capabilities",
+    )
+    row = next(line for line in md.splitlines() if line.startswith("agent-1"))
+
+    assert row.split()[-1] == "?"
